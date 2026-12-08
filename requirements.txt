@@ -14,7 +14,7 @@ scikit-image==0.22.0
 opencv-python==4.8.1.78
 pillow==10.3.0
 imageio==2.37.0
-tifffile==2025.6.11
+tifffile>=2023.7,<2025.6   # 2025.6+ needs Python 3.11; also pulled in by scikit-image
 
 # === MEDICAL / DICOM ===
 pydicom==3.0.1
