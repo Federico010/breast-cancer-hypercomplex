@@ -369,7 +369,7 @@ class PHMLinear(nn.Module):
     assert in_features % n == 0, f"in_features={in_features} must be divisible by n={n}"
     assert out_features % n == 0, f"out_features={out_features} must be divisible by n={n}"
 
-    self.cuda = cuda # type: ignore
+    # `cuda` is kept for compatibility: the weights follow the module's device (.to(device))
 
     self.bias = nn.Parameter(torch.Tensor(out_features))
     self.a = nn.Parameter(torch.nn.init.xavier_uniform_(torch.zeros((n, n, n))))
@@ -387,7 +387,7 @@ class PHMLinear(nn.Module):
     return out
 
   def kronecker_product2(self):
-    H = torch.zeros((self.out_features, self.in_features))
+    H = torch.zeros((self.out_features, self.in_features), device=self.a.device)
     for i in range(self.n):
         H = H + torch.kron(self.a[i], self.s[i])
     return H
@@ -425,7 +425,7 @@ class PHConv2d(Module):
     self.out_features = out_features
     self.padding = padding
     self.stride = stride
-    self.cuda = cuda # type: ignore
+    # `cuda` is kept for compatibility: the weights follow the module's device (.to(device))
 
     self.bias = nn.Parameter(torch.Tensor(out_features))
     self.A = nn.Parameter(torch.nn.init.xavier_uniform_(torch.zeros((n, n, n))))
@@ -446,9 +446,7 @@ class PHConv2d(Module):
     return out
 
   def kronecker_product2(self):
-    H = torch.zeros((self.out_features, self.in_features, self.kernel_size, self.kernel_size))
-    if self.cuda:
-        H = H.cuda()
+    H = torch.zeros((self.out_features, self.in_features, self.kernel_size, self.kernel_size), device=self.A.device)
     for i in range(self.n):
         kron_prod = torch.kron(self.A[i], self.F[i]).view(self.out_features, self.in_features, self.kernel_size, self.kernel_size)
         H = H + kron_prod
@@ -456,8 +454,6 @@ class PHConv2d(Module):
 
   def forward(self, input):
     weight = torch.sum(self.kronecker_product1(self.A, self.F), dim=0)
-    if self.cuda:
-        weight = weight.cuda()
 
     input = input.to(dtype=weight.dtype, device=weight.device)
 
@@ -488,7 +484,7 @@ class PHConv1D(Module):
     self.padding = padding
     self.stride = stride
     self.dilation = dilation
-    self.cuda = cuda # type: ignore
+    # `cuda` is kept for compatibility: the weights follow the module's device (.to(device))
 
     self.bias = nn.Parameter(torch.Tensor(out_features))
 
@@ -510,9 +506,7 @@ class PHConv1D(Module):
     return out
 
   def kronecker_product2(self):
-    H = torch.zeros((self.out_features, self.in_features, self.kernel_size, self.kernel_size))
-    if self.cuda:
-        H = H.cuda()
+    H = torch.zeros((self.out_features, self.in_features, self.kernel_size, self.kernel_size), device=self.A.device)
     for i in range(self.n):
         kron_prod = torch.kron(self.A[i], self.F[i]).view(self.out_features, self.in_features, self.kernel_size, self.kernel_size)
         H = H + kron_prod
@@ -520,8 +514,6 @@ class PHConv1D(Module):
 
   def forward(self, input):
     weight = torch.sum(self.kronecker_product1(self.A, self.F), dim=0)
-    if self.cuda:
-        weight = weight.cuda()
     input = input.to(dtype=weight.dtype, device=weight.device)
     return F.conv1d(input, weight=weight, stride=self.stride, padding=self.padding,dilation=self.dilation)
 
@@ -550,7 +542,7 @@ class PHConv3D(Module):
     self.padding = padding
     self.stride = stride
     self.dilation = dilation
-    self.cuda = cuda # type: ignore
+    # `cuda` is kept for compatibility: the weights follow the module's device (.to(device))
 
     self.bias = nn.Parameter(torch.Tensor(out_features))
 
@@ -573,9 +565,7 @@ class PHConv3D(Module):
     return out
 
   def kronecker_product2(self):
-    H = torch.zeros((self.out_features, self.in_features, self.kernel_size, self.kernel_size,self.kernel_size))
-    if self.cuda:
-        H = H.cuda()
+    H = torch.zeros((self.out_features, self.in_features, self.kernel_size, self.kernel_size,self.kernel_size), device=self.A.device)
     for i in range(self.n):
         kron_prod = torch.kron(self.A[i], self.F[i]).view(self.out_features, self.in_features, self.kernel_size, self.kernel_size, self.kernel_size)
         H = H + kron_prod
