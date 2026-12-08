@@ -1,30 +1,23 @@
-#!/bin/bash
+#!/usr/bin/env bash
+# Install the system packages, create .venv and install the Python dependencies.
+# Usage: ./install.sh [--cpu]    (--cpu installs the CPU-only PyTorch wheels)
+set -euo pipefail
+cd "$(dirname "$0")"
 
-echo "[INFO] Installing base libraries for breast cancer classification..."
+if command -v apt-get >/dev/null; then
+    sudo apt-get update
+    xargs -a apt-packages.txt sudo apt-get install -y
+fi
 
-echo "[INFO] Python version: $(python --version)"
-echo "[INFO] Pip version: $(pip --version)"
-
+python3 -m venv .venv
+. .venv/bin/activate
 pip install --upgrade pip setuptools wheel
-pip install "numpy>=1.25,<1.27"
-pip install torch==2.2.2 torchvision==0.17.2 torchaudio==2.2.2
-
-pip install \
-    pandas==2.2.2 \
-    scikit-learn==1.4.2 \
-    scipy==1.14.0 \
-    scikit-image==0.22.0 \
-    opencv-python==4.8.1.78 \
-    pillow==10.3.0 \
-    matplotlib==3.8.4 \
-    seaborn==0.13.2 \
-    tqdm==4.67.0 \
-    pyyaml==6.0.2 \
-    pydicom==3.0.1 \
-    torchinfo==1.8.0
-
-pip install lime==0.2.0.1 shap==0.48.0
-
+if [[ "${1:-}" == "--cpu" ]]; then
+    pip install torch==2.2.2 torchvision==0.17.2 torchaudio==2.2.2 --index-url https://download.pytorch.org/whl/cpu
+fi
+pip install -r requirements.txt
 pip check || true
 
-echo "[INFO] Installation complete!"
+echo
+echo "Done. Activate with: source .venv/bin/activate"
+echo "Tests: python -m pytest tests"
