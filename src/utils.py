@@ -509,73 +509,65 @@ def plot_shap_summary(shap_values: List[np.ndarray], class_idx: int = 0, plot_ba
 
 def model_predict_lime(images: np.ndarray, model, device="cuda") -> np.ndarray:
     """
-    Explain why the model makes a certain prediction for a given input.
+    Classifier for LIME. `images` are side-by-side views (N, H, 2W, 3) as LIME passes them: the left half is CC,
+    the right half MLO. They are split back into the two input channels and the class probabilities are returned
+    (LIME fits its local linear model to probabilities, not to logits).
     """
     model.eval()
-    images = torch.tensor(images.transpose(0, 3, 1, 2), dtype=torch.float32).to(device)  # type: ignore 
-
+    x = torch.tensor(images[..., 0], dtype=torch.float32)            # gray: the 3 RGB copies are equal
+    w = x.shape[2] // 2
+    x = torch.stack([x[:, :, :w], x[:, :, w:]], dim=1).to(device)    # (N, 2, H, W)
     with torch.no_grad():
-        logits = model(images)
-        temperature = 2.0  # Temperature scaling to soften predictions
-        logits = logits / temperature
+        probs = torch.softmax(model(x), dim=1)
+    return probs.cpu().numpy()
 
-    return logits.cpu().numpy()   
+
+def lime_segments(image: np.ndarray, n_segments: int = 40) -> np.ndarray:
+    """SLIC superpixels computed on each view separately, so a superpixel never spans CC and MLO."""
+    gray = image[..., 0] if image.ndim == 3 else image
+    w = gray.shape[1] // 2
+    left = slic(gray[:, :w], n_segments=n_segments, compactness=0.1, channel_axis=None, start_label=0)
+    right = slic(gray[:, w:], n_segments=n_segments, compactness=0.1, channel_axis=None, start_label=0)
+    return np.hstack([left, right + left.max() + 1])
+
 
 def explain_with_lime(image_tensor, model, num_classes=2, num_samples=3000, device="cuda"):
     """
-    Computes LIME explanation for a single image tensor.
+    LIME explanation for one two-view input (2, H, W). The views are laid side by side, perturbed with superpixels
+    of their own, and fed back to the model as two channels. Returns the explanation and the side-by-side image.
     """
-    img_lime = image_tensor.detach().cpu().permute(1, 2, 0).numpy()
-    img_lime = (img_lime - img_lime.min()) / (img_lime.max() - img_lime.min() + 1e-8)
+    x = image_tensor.detach().cpu().float().numpy()
+    img_lime = np.hstack([x[0], x[1]])                                # (H, 2W), values as the model sees them
 
-    # Create explainer and compute explanation
     explainer = lime_image.LimeImageExplainer()
     explanation = explainer.explain_instance(
         img_lime,
-        lambda imgs: model_predict_lime(imgs, model, device), 
+        lambda imgs: model_predict_lime(imgs, model, device),
         top_labels=num_classes,
         hide_color=0,
         num_samples=num_samples,
-        segmentation_fn=lambda x: slic(x, n_segments=50, compactness=10)
+        segmentation_fn=lime_segments
     )
 
     return explanation, img_lime
 
 def visualize_lime_explanation(explanation, img_lime, model, device="cuda"):
     """
-    Visualizes the LIME explanation (mask + barplot + prediction output).
+    Superpixels that push towards the predicted class (CC left, MLO right) and the weight of every superpixel.
     """
     top_label = explanation.top_labels[0]
-    temp, mask = explanation.get_image_and_mask(
-        label=top_label,
-        positive_only=True,
-        num_features=5,
-        hide_rest=False
-    )
+    _, mask = explanation.get_image_and_mask(label=top_label, positive_only=True, num_features=5, hide_rest=False)
 
-    for c in range(temp.shape[2]):
-        plt.figure(figsize=(6, 6))
-        img_bw = temp[:, :, c] 
+    plt.figure(figsize=(10, 6))
+    plt.imshow(img_lime, cmap="gray")
+    plt.imshow(np.ma.masked_where(mask == 0, mask), cmap="autumn", alpha=0.45)
+    plt.title(f"Top 5 superpixels for class {top_label} (CC left, MLO right)")
+    plt.axis("off")
+    plt.tight_layout()
+    plt.show()
 
-        # Ensure that the image is in [0,1] range
-        img_bw = (img_bw - img_bw.min()) / (img_bw.max() - img_bw.min() + 1e-8)
-
-        # Show the image in grayscale
-        plt.imshow(img_bw, cmap="gray")
-
-        # Overlay important superpixel boundaries
-        plt.imshow(mark_boundaries(np.zeros_like(img_bw), mask), cmap="autumn", alpha=0.7) # type: ignore
-
-        plt.title(f"Channel {c}")
-        plt.axis("off")
-        plt.tight_layout()
-        plt.show()
-
-    local_exp = explanation.local_exp[top_label]
-    features, weights = zip(*local_exp)
-    weights = np.array(weights)
-    weights /= (np.abs(weights).max() + 1e-8)  # Normalize weights
-
+    features, weights = zip(*explanation.local_exp[top_label])
+    weights = np.array(weights) / (np.abs(weights).max() + 1e-8)
     plt.figure(figsize=(8, 4))
     plt.bar(features, weights)
     plt.xlabel("Superpixel index")
@@ -583,9 +575,8 @@ def visualize_lime_explanation(explanation, img_lime, model, device="cuda"):
     plt.title("LIME feature contributions (normalized)")
     plt.show()
 
-    logits = model_predict_lime(img_lime[None, ...], model, device)
-    print("Model predictions (logits):", logits)
-    print("Predicted class:", top_label)
+    probs = model_predict_lime(np.repeat(img_lime[None, ..., None], 3, axis=-1), model, device)
+    print("Model probabilities:", probs, "| predicted class:", top_label)
 
 def plot_lime_explanation(explanation, img_lime, model_predict_fn=None):
     """
@@ -610,7 +601,7 @@ def plot_lime_explanation(explanation, img_lime, model_predict_fn=None):
 
     # Visualization
     vmax = np.max(np.abs(contrib_map)) if np.max(np.abs(contrib_map)) > 0 else 1.0
-    img_combined = img_lime.mean(axis=2)  # average on channels
+    img_combined = img_lime if img_lime.ndim == 2 else img_lime.mean(axis=2)
 
     plt.figure(figsize=(12, 6))
 
@@ -633,7 +624,7 @@ def plot_lime_explanation(explanation, img_lime, model_predict_fn=None):
 
     # Debug 
     if model_predict_fn is not None:
-        print("Model predictions (probs):", model_predict_fn(img_lime[None, ...]))
+        print("Model predictions (probs):", model_predict_fn(np.repeat(img_lime[None, ..., None], 3, axis=-1)))
         print("Predicted class:", top_label)
 
 

@@ -44,3 +44,17 @@ def test_refiner_cam_explains_the_trained_network() -> None:
     logits[:, 1].backward()
     grads, acts = cam.get_activations_gradient(), cam.get_activations(x)
     assert grads.shape == acts.shape and acts.shape[1] == 8 * 8   # base_channels * 8 after the refiner blocks
+
+
+def test_lime_views_side_by_side() -> None:
+    import numpy as np
+    from utils import lime_segments, model_predict_lime
+    model = refiner_model().eval()
+    cc, mlo = torch.rand(64, 48), torch.rand(64, 48)
+    side = np.hstack([cc.numpy(), mlo.numpy()])
+    probs = model_predict_lime(np.repeat(side[None, ..., None], 3, axis=-1), model, 'cpu')
+    with torch.no_grad():
+        ref = torch.softmax(model(torch.stack([cc, mlo])[None]), 1).numpy()
+    assert np.allclose(probs, ref, atol=1e-5) and np.allclose(probs.sum(1), 1)   # probabilities of the two-view input
+    seg = lime_segments(side)
+    assert not set(np.unique(seg[:, :48])) & set(np.unique(seg[:, 48:]))       # no superpixel spans both views
