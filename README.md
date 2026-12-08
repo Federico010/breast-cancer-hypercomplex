@@ -8,7 +8,7 @@
 ![PyTorch](https://img.shields.io/badge/PyTorch-EE4C2C?logo=pytorch&logoColor=white)
 ![Hypercomplex](https://img.shields.io/badge/PHC_layers-n%20%3D%202-6A4CE2)
 ![XAI](https://img.shields.io/badge/XAI-Grad--CAM%20·%20SHAP%20·%20LIME-555555)
-![Tests](https://img.shields.io/badge/tests-4%20passed-2E7D32)
+![Tests](https://img.shields.io/badge/tests-5%20passed-2E7D32)
 ![License](https://img.shields.io/badge/license-Apache--2.0-blue)
 
 A radiologist never reads one mammogram alone. The **CC** (top-down) and **MLO** (oblique) views of the same breast are compared, and so are the two breasts. A standard CNN that receives the views as separate channels has to learn those relations from scratch.
@@ -81,6 +81,36 @@ I fixed the explanation code (see below) and ran Grad-CAM on the **trained** PHR
 
 The two views enter PatchConvNet as two channels of one image, so its attention map covers both at once. The code split that map into a top and a bottom half, called them "CC" and "MLO", and stretched each half over the whole image. **The maps the networks were trained with are therefore not aligned with the anatomy**, as the two middle panels show. In addition, the maps were saved with a colour map and read back through its red channel, which does not grow monotonically with attention. I left this behaviour in place, because the trained weights depend on it. Fixing it means generating whole, single-channel maps and retraining.
 
+## 🧪 Removing the shortcut: training on the breast only
+
+To see what is left when the shortcut is gone, I masked everything outside the breast: the largest bright component of
+each view, after removing a thin frame, with holes filled. Film labels, borders and scanner strips disappear. I then
+retrained the networks with the notebook's recipe ([`scripts/retrain_masked.py`](scripts/retrain_masked.py); vertical
+flips added) and measured them on the masked validation pairs.
+
+| Network | Images | AUC | Accuracy | Grad-CAM inside the breast |
+|---|---|---|---|---|
+| PHResNet-18 + refiner | original | 0.74 | 70.8 % | 28 % |
+| PHResNet-18 + refiner | **breast only** | **0.66** | 63.6 % | **41 %** |
+| ResNet-18 | breast only | 0.63 | 60.5 % | - |
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/media/gradcam_masked_dark.png">
+    <img src="docs/media/gradcam_masked_light.png" width="900" alt="Grad-CAM of the network trained on original images and of the network trained on breast-only images"/>
+  </picture>
+</p>
+
+- **About 0.08 of AUC came from outside the breast.** On breast-only images the hypercomplex network still beats
+  ResNet-18 (0.66 against 0.63): that gap is the part that comes from the tissue.
+- **Grad-CAM moves into the breast**: the share of the activation inside it, skin line excluded, goes from 28 % to 41 %.
+  The rest sits on the skin line and on the straight edge where the breast meets the image border, so the network
+  still uses shape cues. Lesion-level labels (the CBIS-DDSM ROI masks, not in these splits) would be the next step.
+- **Attention maps.** A PatchConvNet retrained on the masked images did not learn (AUC 0.57, every case called
+  malignant), so its maps carry no information and the attention variant was not retrained. The map generation is
+  fixed in [`scripts/retrain_masked.py`](scripts/retrain_masked.py): one whole map per pair, single channel, given to
+  both views.
+
 ## 🛠️ Fixes
 
 Each fix is its own commit; the tests in `tests/` fail on the old code.
@@ -93,6 +123,10 @@ Each fix is its own commit; the tests in `tests/` fail on the old code.
    - The LIME cell loaded attention-map weights (4 input channels) into a 2-channel model, so its first layer stayed random.
 
    Loading is now strict. A new `RefinerCAM` takes the maps after the last refiner block of the trained network, and both cells use the matching weights.
+
+   LIME also explained the wrong thing: its classifier returned logits divided by 2 instead of probabilities, and the
+   superpixels were computed on CC and MLO stacked as channels, so hiding one superpixel hid unrelated regions of the
+   two views. The views are now laid side by side, each with its own superpixels, and the model returns probabilities.
 3. **The hypercomplex layers crashed without a GPU.** `self.cuda = True` replaced `nn.Module.cuda` and moved every weight to the GPU. The weights now follow the module's device, so everything above ran on a laptop CPU.
 4. **Smaller ones.** The dataset script had a default path under `~/Desktop` and messages in Italian. `requirements.txt` was saved as UTF-16 and missed `xlrd`, needed to read `INbreast.xls`.
 
@@ -108,7 +142,8 @@ src/
   train.py          trainers with early stopping, two-view and four-view testers and metrics
   utils.py          plots, logs, attention-map generation, SHAP, LIME, Grad-CAM helpers
 scripts/evaluate.py validation metrics of every network, overlap check of the old test set
-tests/              PHC layers on CPU, strict weight loading, Grad-CAM wrapper
+tests/              PHC layers on CPU, strict weight loading, Grad-CAM wrapper, LIME on two views
+scripts/retrain_masked.py  breast masks, retraining on breast-only images, aligned attention maps, Grad-CAM share
 ```
 
 ## ▶️ Run it
