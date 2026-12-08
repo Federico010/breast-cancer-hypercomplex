@@ -329,9 +329,9 @@ class INbreast4ViewsDataset(Dataset):
 if __name__ == "__main__":
     p = argparse.ArgumentParser()
     p.add_argument("--torch-dir", type=Path,
-                   default=Path("~/Desktop/nn-hw/torch_saved").expanduser())
-    p.add_argument("--xls", type=Path, help="Percorso INbreast.xls")
-    p.add_argument("--img-root", type=Path, help="Cartella con i file .dcm")
+                   default=Path("torch_saved"))
+    p.add_argument("--xls", type=Path, help="Path of INbreast.xls")
+    p.add_argument("--img-root", type=Path, help="Folder with the .dcm files")
     p.add_argument("--out-dir", type=Path, default=Path("dataset_inbreast"))
     p.add_argument("--type", choices=["calc_mass", "mass", "patches", "inbreast", "4views"], default="inbreast")
 
@@ -350,5 +350,5 @@ if __name__ == "__main__":
                             view_names=["L_CC", "L_MLO", "R_CC", "R_MLO"])
     elif args.type == "inbreast":
         if not args.xls or not args.img_root:
-            p.error("--xls e --img-root obbligatori per INbreast")
+            p.error("--xls and --img-root are required for INbreast")
         f.convert_inbreast_dicom_to_png(args.xls, args.img_root)
