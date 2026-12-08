@@ -386,11 +386,16 @@ def generate_attention_maps(
 
 def load_weights(model, weights_path: str, device: str = "cuda"):
     """
-    Load weights into the model.
+    Load weights into the model. Every tensor of the model must come from the checkpoint: a silent partial load
+    leaves random layers behind (an explanation of such a model explains noise).
     """
     state_dict = torch.load(weights_path, map_location=device)
     model_dict = model.state_dict()
     filtered_dict = {k: v for k, v in state_dict.items() if k in model_dict and v.size() == model_dict[k].size()}
+    missing = [k for k in model_dict if k not in filtered_dict]
+    if missing:
+        raise ValueError(f"{weights_path} does not fit {type(model).__name__}: {len(missing)} of {len(model_dict)} "
+                         f"tensors missing or of another shape (first: {missing[0]})")
     model_dict.update(filtered_dict)
     model.load_state_dict(model_dict)
     

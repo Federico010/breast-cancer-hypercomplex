@@ -520,6 +520,39 @@ class HCResNetWithCAM(nn.Module):
         return x
 
 
+class RefinerCAM(nn.Module):
+    """
+    Grad-CAM wrapper for the trained PHResNetWithRefiner: the activations are taken after the second refiner block,
+    the last convolutional layer before pooling, so the map explains the network that was actually trained.
+    """
+    def __init__(self, model: "PHResNetWithRefiner"):
+        super().__init__()
+        self.base = model
+        self.gradients = None
+
+    def activations_hook(self, grad):
+        self.gradients = grad
+
+    def _features(self, x):
+        b = self.base.backbone
+        x = b.maxpool(b.relu(b.bn1(b.conv1(x))))
+        x = b.layer4(b.layer3(b.layer2(b.layer1(x))))
+        return self.base.refiner2(self.base.refiner1(x))
+
+    def forward(self, x):
+        x = self._features(x)
+        x.register_hook(self.activations_hook)
+        x = self.base.pool(x)
+        return self.base.fc(x.view(x.size(0), -1))
+
+    def get_activations_gradient(self):
+        return self.gradients
+
+    def get_activations(self, x):
+        with torch.no_grad():
+            return self._features(x)
+
+
 ###########################
 #### FACTORY FUNCTIONS ####
 ###########################
